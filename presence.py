@@ -110,7 +110,7 @@ input,button{font:inherit;width:100%;box-sizing:border-box;margin:6px 0;padding:
 FORM = '''<form method="post" action="/presence"><h2>S'identifier</h2><input name="nom" maxlength="40" required aria-label="Ton nom" placeholder="Ton nom"><p>Ta couleur à l'écran</p><div class="c">''' + \
     ''.join(f'<label><input type="radio" name="couleur" value="{k}" aria-label="{v}"{" checked" if k == "40e0d0" else ""}><span style="background:#{k}"></span></label>' for k, v in COULEURS.items()) + '</div><p>Ta typo à l\'écran</p><div class="f">' + \
     ''.join(f'<label><input type="radio" name="police" value="{k}" aria-label="{v}"{" checked" if k == "dingras" else ""}><span title="{v}" style="font-family:{k}">{v}</span></label>' for k, v in POLICES.items()) + '''</div>
-<button>Associer ce téléphone</button><small>Avec ton propre téléphone, sur le Wi-Fi du bureau. Ton nom s'affiche à l'écran et sur la <a href="/bureau">page « Au bureau »</a> quand ton téléphone est connecté. C'est facultatif.</small></form>
+<button>Associer ce téléphone</button><small>Avec ton propre téléphone, sur le Wi-Fi du bureau. Ton nom s'affiche à l'écran et sur la <a href="/bureau">page « Au bureau »</a> quand ton téléphone est connecté. C'est facultatif. Si quelqu'un a déjà ton nom, ajoute une initiale.</small></form>
 <form method="post" action="/retrait"><button class="g">Me retirer</button></form>
 <script>var N=document.querySelector('[name=nom]'),S=document.querySelectorAll('.f span');function voir(){var c=document.querySelector('[name=couleur]:checked').value;S.forEach(function(s){s.textContent=N.value.trim()||s.title;s.style.color='#'+c})}
 N.oninput=voir;document.querySelectorAll('[name=couleur]').forEach(function(x){x.onchange=voir});voir()</script>'''
@@ -122,6 +122,7 @@ class Page(http.server.BaseHTTPRequestHandler):
     def out(self, code, body, ctype='text/html; charset=utf-8', cache='no-store'):
         self.send_response(code)
         for k, v in (('Content-Type', ctype), ('Content-Length', str(len(body))), ('Cache-Control', cache), ('X-Content-Type-Options', 'nosniff'), ('X-Frame-Options', 'DENY')): self.send_header(k, v)
+        self.send_header('Connection', 'close'); self.close_connection = True      # une connexion gardée puis expirée pendant qu'on remplit le formulaire ferait rater l'envoi
         self.end_headers(); self.wfile.write(body)
     def page(self, code, s): self.out(code, (PAGE + s).encode())
     def local(self):
@@ -154,10 +155,13 @@ class Page(http.server.BaseHTTPRequestHandler):
             return self.page(200, '<h2>Retiré.</h2><p><a href="/admin">Retour</a></p>')
         with verrou:
             h = recent[ip] = [x for x in recent.get(ip, []) if now - x < 600]
-            if len(h) >= 8: return self.page(429, 'Doucement ! Réessaie dans 10 minutes.')
+            if len(h) >= 20: return self.page(429, 'Doucement ! Réessaie dans 10 minutes.')
             h.append(now)
         if self.path not in ('/presence', '/retrait') or self.path == '/presence' and not g('nom', 40): return self.page(400, 'Il manque quelque chose.' + RETOUR)
-        mac = voisins().get(ip)
+        for _ in range(4):      # le système peut être en train de vérifier l'adresse de ce téléphone
+            mac = voisins().get(ip)
+            if mac: break
+            appeler([ip]); time.sleep(.7)
         if not mac: return self.page(409, '<h2>Téléphone introuvable.</h2><p>Connecte-toi au Wi-Fi du bureau avec ton téléphone, sans VPN, puis réessaie.</p>' + RETOUR)
         with verrou:
             if self.path == '/retrait': inscrits.pop(mac, None)
@@ -167,6 +171,7 @@ class Page(http.server.BaseHTTPRequestHandler):
 
 class Serveur(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
+    request_queue_size = 128      # 5 par défaut : un seul téléphone qui ouvre la page (14 polices) se ferait refuser des connexions
     allow_reuse_address = sys.platform != 'win32'      # sous Windows, cette option laisserait deux copies tourner ensemble
     def handle_error(self, *a): pass
 def main():

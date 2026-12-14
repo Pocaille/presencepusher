@@ -25,7 +25,12 @@ ok('téléphone inconnu du réseau refusé', lire('/presence', {'nom': 'X'})[0] 
 ok('envoi depuis un autre site refusé', lire('/oublier', {'mac': '02-00-00-00-00-01'}, Origin='http://exemple.com')[0] == 403 and P.inscrits)
 ok('administration cachée sous un autre nom', lire('/admin', Host='exemple.com')[0] == 404 and lire('/oublier', {'mac': '02-00-00-00-00-01'}, Host='exemple.com')[0] != 200 and P.inscrits)
 ok('administration locale', lire('/admin')[0] == 200 and lire('/oublier', {'mac': '02-00-00-00-00-01'})[0] == 200 and not P.inscrits)
-net['127.0.0.1'] = '02-00-00-00-00-01'; lire('/presence', {'nom': 'Léa'}); ok('se retirer soi-même', lire('/retrait', {})[0] == 200 and not P.inscrits)
+essais = []; P.voisins = lambda: essais.append(1) or ({'127.0.0.1': '02-00-00-00-00-01'} if len(essais) > 2 else {})
+ok('téléphone trouvé seulement au 3e essai', lire('/presence', {'nom': 'Léa'})[0] == 200 and noms('presents') == ['Léa']); P.voisins = lambda: dict(net); net['127.0.0.1'] = '02-00-00-00-00-01'
+def ouvrir(p): codes.append(lire(p)[0])
+codes = []; T = [threading.Thread(target=ouvrir, args=(p,)) for p in ['/', *['/polices/%s.woff2' % f for f in P.POLICES]] * 8]; [t.start() for t in T]; [t.join() for t in T]
+ok('8 téléphones ouvrent la page en même temps', codes == [200] * len(T))
+lire('/presence', {'nom': 'Léa'}); ok('se retirer soi-même', lire('/retrait', {})[0] == 200 and not P.inscrits)
 ok('fichiers hors de www refusés', lire('/../config.json')[0] == 404 and lire('/polices/../presence.py')[0] == 404 and lire('/polices/din.woff2')[0] == 200)
-ok('limite d\'envois', [lire('/presence', {'nom': 'X'})[0] for _ in range(9)][-1] == 429)
+ok('limite d\'envois', [lire('/presence', {'nom': 'X'})[0] for _ in range(21)][-1] == 429)
 P.RESEAU = '10.0.0.'; net.clear(); print('TOUT PASSE' if all(R) else 'ÉCHEC'); sys.exit(not all(R))
